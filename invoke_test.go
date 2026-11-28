@@ -452,7 +452,6 @@ func TestInvokeConvertShareLinksRejectsRemovedFormats(t *testing.T) {
 	for _, test := range []struct {
 		name, text string
 	}{
-		{"Clash", "proxies:\n  - {type: vless, server: example.com, port: 443, uuid: 12345678-abcd-abcd-abcd-123456789abc}"},
 		{"HysteriaRealm", "hysteria2+realm://token@example.com/realm?auth=password"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -463,6 +462,39 @@ func TestInvokeConvertShareLinksRejectsRemovedFormats(t *testing.T) {
 			}
 			if string(response.Data) != "null" {
 				t.Fatalf("data = %s, want null", response.Data)
+			}
+		})
+	}
+}
+
+func TestInvokeConvertShareLinksSupportsClashAndLegacyVMess(t *testing.T) {
+	legacyVMess := "vmess://" + base64.StdEncoding.EncodeToString([]byte(
+		`{"v":"2","ps":"Legacy WS","add":"vm.example.com","port":"443","id":"12345678-abcd-abcd-abcd-123456789abc","aid":"1","scy":"auto","net":"ws","path":"/ws","host":"cdn.example.com","tls":"tls","sni":"cdn.example.com"}`,
+	))
+	for _, tc := range []struct {
+		name string
+		text string
+		tag  string
+	}{
+		{
+			"ClashYAML",
+			"proxies:\n  - {name: Clash VLESS, type: vless, server: example.com, port: 443, uuid: 12345678-abcd-abcd-abcd-123456789abc, tls: true, servername: example.com}",
+			"Clash VLESS",
+		},
+		{"LegacyVMess", legacyVMess, "Legacy WS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := invokeForTest(t, LibXrayMethodConvertShareLinksToXrayJson,
+				ConvertShareLinksToXrayJsonRequest{Text: tc.text})
+			if !response.Success {
+				t.Fatalf("ConvertShareLinksToXrayJson failed: %s", response.Err)
+			}
+			config := decodeShareConfig(t, response)
+			if len(config.OutboundConfigs) != 1 || config.OutboundConfigs[0].Tag != tc.tag {
+				t.Fatalf("unexpected outbounds: %s", response.Data)
+			}
+			if result := invokeForTest(t, LibXrayMethodTestXray, TestXrayRequest{XrayJson: string(response.Data)}); !result.Success {
+				t.Fatalf("TestXray failed: %s", result.Err)
 			}
 		})
 	}

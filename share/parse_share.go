@@ -43,7 +43,7 @@ func decodeBase64Text(text string) (string, error) {
 // https://github.com/XTLS/Xray-core/discussions/716
 
 var shareSchemes = []string{
-	"vless://", "vmess://", "socks://", "ss://", "trojan://",
+	"vless://", "vmess://", "socks://", "socks5://", "socks5h://", "ss://", "trojan://",
 	"hysteria2://", "hy2://",
 }
 
@@ -83,7 +83,7 @@ func (proxy xrayShareLink) outbound() (*conf.OutboundDetourConfig, error) {
 		return proxy.vmessOutbound()
 	case "vless":
 		return proxy.vlessOutbound()
-	case "socks":
+	case "socks", "socks5", "socks5h":
 		return proxy.socksOutbound()
 	case "trojan":
 		return proxy.trojanOutbound()
@@ -244,17 +244,22 @@ func (proxy xrayShareLink) socksOutbound() (*conf.OutboundDetourConfig, error) {
 	}
 	settings.Port = uint16(port)
 
-	if userPassword := proxy.link.User.String(); userPassword != "" {
-		passwordText, err := decodeBase64Text(userPassword)
-		if err != nil {
-			return nil, err
+	if proxy.link.User != nil {
+		if password, ok := proxy.link.User.Password(); ok {
+			settings.Username = proxy.link.User.Username()
+			settings.Password = password
+		} else if userPassword := proxy.link.User.String(); userPassword != "" {
+			passwordText, err := decodeBase64Text(userPassword)
+			if err != nil {
+				return nil, err
+			}
+			pwConfig := strings.SplitN(passwordText, ":", 2)
+			if len(pwConfig) != 2 {
+				return nil, fmt.Errorf("unsupported socks link user:password: %s", passwordText)
+			}
+			settings.Username = pwConfig[0]
+			settings.Password = pwConfig[1]
 		}
-		pwConfig := strings.SplitN(passwordText, ":", 2)
-		if len(pwConfig) != 2 {
-			return nil, fmt.Errorf("unsupported socks link user:password: %s", passwordText)
-		}
-		settings.Username = pwConfig[0]
-		settings.Password = pwConfig[1]
 	}
 
 	settingsRawMessage, err := convertJsonToRawMessage(settings)
