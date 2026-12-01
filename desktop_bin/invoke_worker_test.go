@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	commlog "github.com/xtls/xray-core/common/log"
 )
 
 func TestServeInvokeSequentialAndConcurrent(t *testing.T) {
@@ -92,5 +94,67 @@ func TestServeInvokeSequentialAndConcurrent(t *testing.T) {
 	_ = inWriter.Close()
 	if err := <-errCh; err != nil {
 		t.Fatalf("serveInvoke returned error on EOF: %v", err)
+	}
+}
+
+func TestServeInvokeWaitsOnEOFAndKeepsStdoutClean(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		if orig, err := os.ReadFile("/proc/self/comm"); err == nil {
+			origName := strings.TrimRight(string(orig), "\x00\r\n")
+			t.Cleanup(func() {
+				setWorkerProcessName(origName)
+			})
+		}
+	}
+
+	origStdout := os.Stdout
+	commlog.RegisterHandler(commlog.NewLogger(commlog.CreateStderrLogWriter()))
+	os.Stdout = os.Stderr
+	t.Cleanup(func() {
+		os.Stdout = origStdout
+		commlog.RegisterHandler(commlog.NewLogger(commlog.CreateStdoutLogWriter()))
+	})
+
+	payloadBytes, err := json.Marshal(map[string]any{
+		"text": "proxies:\n  - {name: VMess Node, type: vless, server: example.com, port: 443, uuid: 12345678-abcd-abcd-abcd-123456789abc}\n  - {name: VMess Deprecated, type: vmess, server: vm.example.com, port: 443, uuid: 12345678-abcd-abcd-abcd-123456789abc, alterId: 1, cipher: auto, tls: true}\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqBytes, err := json.Marshal(invokeWorkerRequest{
+		ID:      7,
+		Request: `{"apiVersion":3,"method":"convertShareLinksToXrayJson","payload":` + string(payloadBytes) + `}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var outBuf strings.Builder
+	err = serveInvoke(strings.NewReader(string(reqBytes)+"\n"), &outBuf)
+	if err != nil {
+		t.Fatalf("serveInvoke failed: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(outBuf.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 JSON lines (ready + response), got %d: %q", len(lines), outBuf.String())
+	}
+	var ready invokeWorkerReady
+	if err := json.Unmarshal([]byte(lines[0]), &ready); err != nil || !ready.Ready {
+		t.Fatalf("invalid ready line: %q (%v)", lines[0], err)
+	}
+	var env invokeWorkerResponse
+	if err := json.Unmarshal([]byte(lines[1]), &env); err != nil {
+		t.Fatalf("invalid response line: %q (%v)", lines[1], err)
+	}
+	if env.ID != 7 {
+		t.Fatalf("response ID = %d, want 7", env.ID)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(env.Response), &body); err != nil {
+		t.Fatalf("invalid invoke response JSON: %q (%v)", env.Response, err)
+	}
+	if ok, _ := body["success"].(bool); !ok {
+		t.Fatalf("expected success response, got %v", body)
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/xtls/libxray/dns"
 	"github.com/xtls/libxray/xray"
+	commlog "github.com/xtls/xray-core/common/log"
 	"github.com/xtls/xray-core/proxy/netbird"
 )
 
@@ -42,7 +43,10 @@ func run(options runOptions) error {
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "serve-invoke" {
-		if err := serveInvoke(os.Stdin, os.Stdout); err != nil {
+		rpcOut := os.Stdout
+		os.Stdout = os.Stderr
+		commlog.RegisterHandler(commlog.NewLogger(commlog.CreateStderrLogWriter()))
+		if err := serveInvoke(os.Stdin, rpcOut); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

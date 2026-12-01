@@ -52,10 +52,12 @@ func serveInvoke(stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 
+	var wg sync.WaitGroup
 	reader := bufio.NewReaderSize(stdin, 64*1024)
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
+			wg.Wait()
 			return err
 		}
 		trimmed := strings.TrimSpace(line)
@@ -67,7 +69,9 @@ func serveInvoke(stdin io.Reader, stdout io.Writer) error {
 					Response: `{"success":false,"data":null,"error":"invalid invoke worker request"}`,
 				})
 			} else {
+				wg.Add(1)
 				go func(r invokeWorkerRequest) {
+					defer wg.Done()
 					resp := libXray.Invoke(r.Request)
 					_ = writeJSON(invokeWorkerResponse{
 						ID:       r.ID,
@@ -77,6 +81,7 @@ func serveInvoke(stdin io.Reader, stdout io.Writer) error {
 			}
 		}
 		if errors.Is(err, io.EOF) {
+			wg.Wait()
 			return nil
 		}
 	}
